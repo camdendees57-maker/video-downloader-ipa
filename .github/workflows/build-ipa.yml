@@ -23,15 +23,15 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             archive
 
-      - name: Export IPA
+      - name: Package unsigned IPA
         run: |
-          xcodebuild -exportArchive \
-            -archivePath $PWD/build/VideoDownloader.xcarchive \
-            -exportPath $PWD/build \
-            -exportOptionsPlist ExportOptions.plist
+          mkdir -p Payload
+          cp -r build/VideoDownloader.xcarchive/Products/Applications/VideoDownloader.app Payload/
+          zip -r build/VideoDownloader.ipa Payload
+          rm -rf Payload
 
       - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
           name: VideoDownloader.ipa
-          path: build/*.ipa
+          path: build/VideoDownloader.ipa
