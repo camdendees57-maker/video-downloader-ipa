@@ -56,16 +56,23 @@ struct ContentView: View {
         status = "Starting…"
 
         if raw.contains("tiktok.com") {
-            resolveTikTok(url: url)
+            resolveTikTok(urlString: raw)
         } else {
             downloadAndSave(url: url)
         }
     }
 
-    func resolveTikTok(url: URL) {
+    func resolveTikTok(urlString: String) {
         status = "Resolving TikTok…"
-        var request = URLRequest(url: url)
-        request.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1", forHTTPHeaderField: "User-Agent")
+        guard let encoded = urlString.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+              let apiURL = URL(string: "https://www.tikwm.com/api/?url=\(encoded)") else {
+            isDownloading = false
+            status = "Bad resolve URL"
+            return
+        }
+
+        var request = URLRequest(url: apiURL)
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
 
         URLSession.shared.dataTask(with: request) { data, _, error in
             DispatchQueue.main.async {
@@ -74,31 +81,13 @@ struct ContentView: View {
                     self.status = "Resolve failed: \(error.localizedDescription)"
                     return
                 }
-                guard let data = data, let html = String(data: data, encoding: .utf8) else {
+                guard let data = data,
+                      let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let dataObj = json["data"] as? [String: Any],
+                      let play = dataObj["play"] as? String,
+                      let videoURL = URL(string: play) else {
                     self.isDownloading = false
-                    self.status = "No page data"
-                    return
-                }
-
-                // crude extract of playAddr / downloadAddr from embedded JSON
-                let patterns = [
-                    "\"playAddr\":\"([^\"]+)\"",
-                    "\"downloadAddr\":\"([^\"]+)\"",
-                    "\"play_addr\":\"([^\"]+)\""
-                ]
-                var videoURLString: String?
-                for pattern in patterns {
-                    if let regex = try? NSRegularExpression(pattern: pattern),
-                       let match = regex.firstMatch(in: html, range: NSRange(html.startIndex..., in: html)),
-                       let range = Range(match.range(at: 1), in: html) {
-                        videoURLString = String(html[range]).replacingOccurrences(of: "\\u002F", with: "/")
-                        break
-                    }
-                }
-
-                guard let videoURLString = videoURLString, let videoURL = URL(string: videoURLString) else {
-                    self.isDownloading = false
-                    self.status = "Could not find video URL"
+                    self.status = "Could not extract video"
                     return
                 }
 
