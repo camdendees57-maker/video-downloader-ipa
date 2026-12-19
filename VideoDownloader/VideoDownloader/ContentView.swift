@@ -1,5 +1,6 @@
 import SwiftUI
 import Photos
+import AVFoundation
 
 struct ContentView: View {
     @State private var urlText = ""
@@ -109,45 +110,75 @@ struct ContentView: View {
 
     func downloadAndSave(url: URL) {
         var request = URLRequest(url: url)
-        request.timeoutInterval = 30
+        request.timeoutInterval = 60
 
         let task = URLSession.shared.downloadTask(with: request) { localURL, response, error in
             DispatchQueue.main.async {
-                self.isDownloading = false
                 if let error = error {
+                    self.isDownloading = false
                     self.status = "Download failed: \(error.localizedDescription)"
                     return
                 }
                 guard let localURL = localURL else {
+                    self.isDownloading = false
                     self.status = "No file received"
                     return
                 }
 
-                // quick check it looks like a video
-                let ext = localURL.pathExtension.lowercased()
-                if ext != "mp4" && ext != "mov" && ext != "m4v" {
-                    self.status = "Not a video file (\(ext))"
+                self.status = "Converting to MP4…"
+                self.convertToMP4(inputURL: localURL) { mp4URL in
+                    guard let mp4URL = mp4URL else {
+                        self.isDownloading = false
+                        self.status = "Convert failed"
+                        return
+                    }
+                    self.saveToPhotos(url: mp4URL)
+                }
+            }
+        }
+        task.resume()
+    }
+
+    func convertToMP4(inputURL: URL, completion: @escaping (URL?) -> Void) {
+        let asset = AVAsset(url: inputURL)
+        guard let exportSession = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetHighestQuality) else {
+            completion(nil)
+            return
+        }
+
+        let outputURL = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".mp4")
+        exportSession.outputURL = outputURL
+        exportSession.outputFileType = .mp4
+        exportSession.shouldOptimizeForNetworkUse = true
+
+        exportSession.exportAsynchronously {
+            DispatchQueue.main.async {
+                if exportSession.status == .completed {
+                    completion(outputURL)
+                } else {
+                    completion(nil)
+                }
+            }
+        }
+    }
+
+    func saveToPhotos(url: URL) {
+        PHPhotoLibrary.requestAuthorization(for: .addOnly) { auth in
+            DispatchQueue.main.async {
+                guard auth == .authorized || auth == .limited else {
+                    self.isDownloading = false
+                    self.status = "Photos access denied"
                     return
                 }
-
-                PHPhotoLibrary.requestAuthorization(for: .addOnly) { auth in
+                PHPhotoLibrary.shared().performChanges({
+                    PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: url)
+                }) { success, err in
                     DispatchQueue.main.async {
-                        guard auth == .authorized || auth == .limited else {
-                            self.status = "Photos access denied"
-                            return
-                        }
-                        PHPhotoLibrary.shared().performChanges({
-                            PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: localURL)
-                        }) { success, err in
-                            DispatchQueue.main.async {
-                                self.status = success ? "Saved to Photos" : "Save failed"
-                            }
-                        }
+                        self.isDownloading = false
+                        self.status = success ? "Saved to Photos" : "Save failed"
                     }
                 }
             }
         }
-
-        task.resume()
     }
 }
