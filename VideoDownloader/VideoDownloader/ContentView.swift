@@ -72,63 +72,82 @@ struct ContentView: View {
         }
 
         var request = URLRequest(url: apiURL)
+        request.timeoutInterval = 15
         request.setValue("application/json", forHTTPHeaderField: "Accept")
 
-        URLSession.shared.dataTask(with: request) { data, _, error in
+        URLSession.shared.dataTask(with: request) { data, response, error in
             DispatchQueue.main.async {
                 if let error = error {
                     self.isDownloading = false
                     self.status = "Resolve failed: \(error.localizedDescription)"
                     return
                 }
-                guard let data = data,
-                      let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                      let dataObj = json["data"] as? [String: Any],
-                      let play = dataObj["play"] as? String,
-                      let videoURL = URL(string: play) else {
+                guard let data = data else {
                     self.isDownloading = false
-                    self.status = "Could not extract video"
+                    self.status = "No data from resolver"
                     return
                 }
 
-                self.status = "Got direct link"
-                self.downloadAndSave(url: videoURL)
+                do {
+                    guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                          let dataObj = json["data"] as? [String: Any],
+                          let play = dataObj["play"] as? String,
+                          let videoURL = URL(string: play) else {
+                        self.isDownloading = false
+                        self.status = "Could not extract video"
+                        return
+                    }
+                    self.status = "Got direct link"
+                    self.downloadAndSave(url: videoURL)
+                } catch {
+                    self.isDownloading = false
+                    self.status = "Parse error"
+                }
             }
         }.resume()
     }
 
     func downloadAndSave(url: URL) {
-        let task = URLSession.shared.downloadTask(with: url) { localURL, _, error in
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 30
+
+        let task = URLSession.shared.downloadTask(with: request) { localURL, response, error in
             DispatchQueue.main.async {
                 self.isDownloading = false
                 if let error = error {
-                    self.status = "Failed: \(error.localizedDescription)"
+                    self.status = "Download failed: \(error.localizedDescription)"
                     return
                 }
                 guard let localURL = localURL else {
-                    self.status = "No file"
+                    self.status = "No file received"
                     return
                 }
 
-                PHPhotoLibrary.requestAuthorization { auth in
-                    guard auth == .authorized || auth == .limited else {
-                        DispatchQueue.main.async { self.status = "Photos access denied" }
-                        return
-                    }
-                    PHPhotoLibrary.shared().performChanges({
-                        PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: localURL)
-                    }) { success, err in
-                        DispatchQueue.main.async {
-                            self.status = success ? "Saved to Photos" : "Save failed: \(err?.localizedDescription ?? "")"
+                // quick check it looks like a video
+                let ext = localURL.pathExtension.lowercased()
+                if ext != "mp4" && ext != "mov" && ext != "m4v" {
+                    self.status = "Not a video file (\(ext))"
+                    return
+                }
+
+                PHPhotoLibrary.requestAuthorization(for: .addOnly) { auth in
+                    DispatchQueue.main.async {
+                        guard auth == .authorized || auth == .limited else {
+                            self.status = "Photos access denied"
+                            return
+                        }
+                        PHPhotoLibrary.shared().performChanges({
+                            PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: localURL)
+                        }) { success, err in
+                            DispatchQueue.main.async {
+                                self.status = success ? "Saved to Photos" : "Save failed"
+                            }
                         }
                     }
                 }
             }
         }
 
-        let obs = task.progress.observe(\.fractionCompleted) { prog, _ in
-            DispatchQueue.main.async { self.progress = prog.fractionCompleted }
-        }
         task.resume()
     }
 }
