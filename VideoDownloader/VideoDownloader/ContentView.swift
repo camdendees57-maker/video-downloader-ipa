@@ -56,7 +56,7 @@ struct ContentView: View {
         progress = 0
         status = "Starting…"
 
-        if raw.contains("tiktok.com") {
+        if raw.lowercased().contains("tiktok.com") {
             resolveTikTok(urlString: raw)
         } else {
             downloadAndSave(url: url)
@@ -65,72 +65,47 @@ struct ContentView: View {
 
     func resolveTikTok(urlString: String) {
         status = "Resolving TikTok…"
-        let apis: [(name: String, buildURL: (String) -> URL?)] = [
-            ("tikwm", { encoded in URL(string: "https://www.tikwm.com/api/?url=\(encoded)") }),
-            ("tdown", { encoded in URL(string: "https://tdownv4.sl-bjs.workers.dev/?down=\(encoded)") }),
-            ("ssstik", { encoded in URL(string: "https://ssstik.io/abc?url=\(encoded)") }) // placeholder, adjust if needed
-        ]
-
-        tryNextAPI(apis: apis, index: 0, urlString: urlString)
-    }
-
-    func tryNextAPI(apis: [(name: String, buildURL: (String) -> URL?)], index: Int, urlString: String) {
-        guard index < apis.count else {
-            isDownloading = false
-            status = "All resolvers failed"
-            return
-        }
-
-        let api = apis[index]
         guard let encoded = urlString.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-              let apiURL = api.buildURL(encoded) else {
-            tryNextAPI(apis: apis, index: index + 1, urlString: urlString)
+              let apiURL = URL(string: "https://www.tikwm.com/api/?url=\(encoded)") else {
+            isDownloading = false
+            status = "Bad resolve URL"
             return
         }
-
-        status = "Trying \(api.name)…"
 
         var request = URLRequest(url: apiURL)
-        request.timeoutInterval = 12
+        request.timeoutInterval = 15
         request.setValue("application/json", forHTTPHeaderField: "Accept")
 
         URLSession.shared.dataTask(with: request) { data, response, error in
             DispatchQueue.main.async {
-                if error != nil || data == nil {
-                    self.tryNextAPI(apis: apis, index: index + 1, urlString: urlString)
+                if let error = error {
+                    self.isDownloading = false
+                    self.status = "Resolve failed: \(error.localizedDescription)"
+                    return
+                }
+                guard let data = data else {
+                    self.isDownloading = false
+                    self.status = "No data from resolver"
                     return
                 }
 
-                if let videoURL = self.extractVideoURL(from: data!, apiName: api.name) {
-                    self.status = "Got direct link from \(api.name)"
-                    self.downloadAndSave(url: videoURL)
-                } else {
-                    self.tryNextAPI(apis: apis, index: index + 1, urlString: urlString)
+                do {
+                    if let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                       let dataObj = json["data"] as? [String: Any],
+                       let play = dataObj["play"] as? String,
+                       let videoURL = URL(string: play) {
+                        self.status = "Got direct link"
+                        self.downloadAndSave(url: videoURL)
+                    } else {
+                        self.isDownloading = false
+                        self.status = "Could not extract video"
+                    }
+                } catch {
+                    self.isDownloading = false
+                    self.status = "Parse error"
                 }
             }
         }.resume()
-    }
-
-    func extractVideoURL(from data: Data, apiName: String) -> URL? {
-        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
-
-        switch apiName {
-        case "tikwm":
-            if let dataObj = json["data"] as? [String: Any],
-               let play = dataObj["play"] as? String {
-                return URL(string: play)
-            }
-        case "tdown":
-            if let download = json["download_url"] as? String {
-                return URL(string: download)
-            }
-        default:
-            // generic try
-            if let play = json["play"] as? String { return URL(string: play) }
-            if let url = json["url"] as? String { return URL(string: url) }
-            if let download = json["download_url"] as? String { return URL(string: download) }
-        }
-        return nil
     }
 
     func downloadAndSave(url: URL) {
