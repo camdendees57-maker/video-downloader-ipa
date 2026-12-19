@@ -125,24 +125,45 @@ struct ContentView: View {
                     return
                 }
 
-                self.status = "Converting to MP4…"
-                self.convertToMP4(inputURL: localURL) { mp4URL in
-                    guard let mp4URL = mp4URL else {
-                        self.isDownloading = false
-                        self.status = "Convert failed"
-                        return
+                self.status = "Trying every conversion method…"
+                self.convertToMP4EveryMethod(inputURL: localURL) { mp4URL in
+                    if let mp4URL = mp4URL {
+                        self.saveToPhotos(url: mp4URL)
+                    } else {
+                        // last ditch: try saving original anyway
+                        self.status = "All converts failed, trying original"
+                        self.saveToPhotos(url: localURL)
                     }
-                    self.saveToPhotos(url: mp4URL)
                 }
             }
         }
         task.resume()
     }
 
-    func convertToMP4(inputURL: URL, completion: @escaping (URL?) -> Void) {
-        let asset = AVAsset(url: inputURL)
-        guard let exportSession = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetHighestQuality) else {
+    func convertToMP4EveryMethod(inputURL: URL, completion: @escaping (URL?) -> Void) {
+        let presets = [
+            AVAssetExportPresetHighestQuality,
+            AVAssetExportPreset1920x1080,
+            AVAssetExportPreset1280x720,
+            AVAssetExportPresetMediumQuality,
+            AVAssetExportPresetLowQuality,
+            AVAssetExportPresetPassthrough
+        ]
+
+        tryNextPreset(presets: presets, index: 0, inputURL: inputURL, completion: completion)
+    }
+
+    func tryNextPreset(presets: [String], index: Int, inputURL: URL, completion: @escaping (URL?) -> Void) {
+        guard index < presets.count else {
             completion(nil)
+            return
+        }
+
+        let preset = presets[index]
+        let asset = AVAsset(url: inputURL)
+
+        guard let exportSession = AVAssetExportSession(asset: asset, presetName: preset) else {
+            tryNextPreset(presets: presets, index: index + 1, inputURL: inputURL, completion: completion)
             return
         }
 
@@ -156,7 +177,7 @@ struct ContentView: View {
                 if exportSession.status == .completed {
                     completion(outputURL)
                 } else {
-                    completion(nil)
+                    self.tryNextPreset(presets: presets, index: index + 1, inputURL: inputURL, completion: completion)
                 }
             }
         }
